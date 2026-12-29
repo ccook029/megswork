@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   loadState, saveState, rawSaveState, makeStudent, parseRosterRows,
-  parseRosterText, sortRoster, MAX_STUDENTS,
+  parseRosterText, sortRoster, sameStudent, insertByLastName, MAX_STUDENTS,
 } from "../../lib/data";
 import { getSyncCode, setSyncCode, pushRemote, syncLoad } from "../../lib/sync";
 import {
@@ -150,18 +150,61 @@ export default function Gradebook() {
   };
 
   const removeStudent = (st) => {
-    if (!confirm(`Remove ${st.name} and all their grades?`)) return;
+    if (!confirm(`Remove ${st.name} from the roster?\n\nTheir marks are kept and can be brought back with ↩ Restore.`)) return;
     updateClass((c) => {
       const cells = { ...c.cells };
+      const saved = cells[st.id] || {};
       delete cells[st.id];
-      return { ...c, students: c.students.filter((x) => x.id !== st.id), cells };
+      const trash = [...(c.trash || []), { student: st, cells: saved }];
+      return { ...c, students: c.students.filter((x) => x.id !== st.id), cells, trash };
+    });
+  };
+
+  const restoreStudent = () => {
+    const trash = cls.trash || [];
+    if (!trash.length) return;
+    const list = trash.map((t, i) => `${i + 1}. ${t.student.name}`).join("\n");
+    const pick = prompt(`Restore which student (with their marks)?\n${list}\n\nEnter a number:`, "1");
+    if (!pick) return;
+    const idx = parseInt(pick, 10) - 1;
+    if (!(idx >= 0 && idx < trash.length)) return;
+    const t = trash[idx];
+    updateClass((c) => {
+      // drop any blank re-added copy of the same student first
+      const dupes = (c.students || []).filter(
+        (st) => sameStudent(t.student.name, st.name) &&
+          !Object.keys(c.cells?.[st.id] || {}).length
+      );
+      let students = (c.students || []).filter((st) => !dupes.includes(st));
+      if (!students.some((st) => st.id === t.student.id)) {
+        students = insertByLastName(students, t.student);
+      }
+      return {
+        ...c,
+        students,
+        cells: { ...c.cells, [t.student.id]: { ...t.cells, ...(c.cells?.[t.student.id] || {}) } },
+        trash: (c.trash || []).filter((x) => x !== t),
+      };
     });
   };
 
   const applyRoster = (students, mode) => {
     updateClass((c) => {
       if (mode === "replace") {
-        return { ...c, students: sortRoster(students).slice(0, MAX_STUDENTS), cells: {} };
+        const next = students.map((ns) => {
+          const hit = (c.students || []).find((st) => sameStudent(ns.name, st.name));
+          return hit ? { ...hit, name: ns.name, sid: ns.sid || hit.sid, grade: ns.grade || hit.grade } : ns;
+        });
+        const keptIds = new Set(next.map((st) => st.id));
+        const cells = {};
+        for (const st of next) if (c.cells?.[st.id]) cells[st.id] = c.cells[st.id];
+        const trash = [...(c.trash || [])];
+        for (const st of c.students || []) {
+          if (!keptIds.has(st.id) && Object.keys(c.cells?.[st.id] || {}).length) {
+            trash.push({ student: st, cells: c.cells[st.id] });
+          }
+        }
+        return { ...c, students: sortRoster(next).slice(0, MAX_STUDENTS), cells, trash };
       }
       const existing = new Set(c.students.map((s) => s.name.toLowerCase()));
       const added = students.filter((s) => !existing.has(s.name.toLowerCase()));
@@ -233,6 +276,9 @@ export default function Gradebook() {
         <span className="spacer" />
         <button className="btn" onClick={() => setShowUpload(true)}>📄 Upload student list</button>
         <button className="btn" onClick={addStudent}>＋ Student</button>
+        {(cls.trash || []).length > 0 && (
+          <button className="btn" onClick={restoreStudent} title="Bring back a removed student with their marks">↩ Restore</button>
+        )}
         <button className="btn" onClick={exportCsv}>⬇ Export CSV</button>
         <button className="btn" onClick={exportAllReports} title="One PDF with a one-page report for every student in this class">⬇ All Reports (PDF)</button>
         <button
