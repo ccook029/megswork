@@ -645,10 +645,10 @@ function FinalJournals({ cls, results, setCell }) {
                     )),
                     trailing: (
                       <>
-                        <td rowSpan={2} className="result r-purple">
+                        <td rowSpan={3} className="result r-purple">
                           <div className="result-lv big">{r.fjAvg === null ? "—" : r.fjLevel}</div>
                         </td>
-                        <ResultCell pct={r.fjAvg} rows={2} cls="r-purple" />
+                        <ResultCell pct={r.fjAvg} rows={3} cls="r-purple" />
                       </>
                     ),
                   },
@@ -656,6 +656,17 @@ function FinalJournals({ cls, results, setCell }) {
                     type: "auto",
                     cells: FJ_WEEKS.map((w) => (
                       <td key={w} className="c-auto"><AutoCell cell={cellFor(w)} /></td>
+                    )),
+                  },
+                  {
+                    type: "pc",
+                    cells: FJ_WEEKS.map((w) => (
+                      <td key={w} className="c-pc">
+                        <PctInput
+                          cell={cellFor(w)}
+                          onChange={(v) => setCell(st.id, `fj.${w}`, "pc", v)}
+                        />
+                      </td>
                     )),
                   },
                 ]}
@@ -955,7 +966,12 @@ function buildCsv(cls, tab) {
       const r = calcStudent(cls.cells?.[st.id]);
       rows.push([
         st.name,
-        ...FJ_WEEKS.map((w) => cls.cells?.[st.id]?.[`fj.${w}`]?.lv ?? ""),
+        ...FJ_WEEKS.map((w) => {
+          const cell = cls.cells?.[st.id]?.[`fj.${w}`];
+          if (cell?.lv) return cell.lv;
+          const v = effPct(cell);
+          return v === null ? "" : v.toFixed(1);
+        }),
         r.fjAvg === null ? "" : r.fjLevel,
         r.fjAvg === null ? "" : r.fjAvg.toFixed(1),
       ]);
