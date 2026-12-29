@@ -25,6 +25,10 @@ const devMem = () =>
 const keyFor = (code) =>
   "megs:" + createHash("sha256").update(`megs-sync:${code}`).digest("hex");
 
+const BACKUP_TTL = 60 * 60 * 24 * 30; // keep daily snapshots for 30 days
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const today = () => new Date().toISOString().slice(0, 10);
+
 function badCode(code) {
   return typeof code !== "string" || code.trim().length < 6 || code.length > 64;
 }
@@ -65,8 +69,30 @@ export async function GET(req) {
   const cfg = kvConfig();
   if (!cfg && !mem) return notConfigured();
 
+  const url = new URL(req.url);
+  const key = keyFor(code);
   try {
-    const raw = mem ? mem.get(keyFor(code)) ?? null : await redis(cfg, ["GET", keyFor(code)]);
+    // list the daily snapshots available for this sync code
+    if (url.searchParams.get("backups")) {
+      const keys = mem
+        ? [...mem.keys()].filter((k) => k.startsWith(`${key}:bk:`))
+        : await redis(cfg, ["KEYS", `${key}:bk:*`]);
+      const dates = (keys || [])
+        .map((k) => k.slice(`${key}:bk:`.length))
+        .filter((d) => DATE_RE.test(d))
+        .sort()
+        .reverse();
+      return json({ dates });
+    }
+    // fetch one daily snapshot
+    const backup = url.searchParams.get("backup");
+    if (backup) {
+      if (!DATE_RE.test(backup)) return json({ error: "Bad backup date." }, 400);
+      const bkey = `${key}:bk:${backup}`;
+      const raw = mem ? mem.get(bkey) ?? null : await redis(cfg, ["GET", bkey]);
+      return json({ state: raw ? JSON.parse(raw) : null });
+    }
+    const raw = mem ? mem.get(key) ?? null : await redis(cfg, ["GET", key]);
     return json({ state: raw ? JSON.parse(raw) : null });
   } catch (e) {
     return json({ error: e.message }, 502);
@@ -92,9 +118,22 @@ export async function PUT(req) {
   const cfg = kvConfig();
   if (!cfg && !mem) return notConfigured();
 
+  const key = keyFor(code);
   try {
-    if (mem) mem.set(keyFor(code), raw);
-    else await redis(cfg, ["SET", keyFor(code), raw]);
+    if (mem) mem.set(key, raw);
+    else await redis(cfg, ["SET", key, raw]);
+    // freeze the first state pushed each day as that day's snapshot
+    // (NX: only when the day's snapshot doesn't exist yet)
+    const bkey = `${key}:bk:${today()}`;
+    try {
+      if (mem) {
+        if (!mem.has(bkey)) mem.set(bkey, raw);
+      } else {
+        await redis(cfg, ["SET", bkey, raw, "EX", BACKUP_TTL, "NX"]);
+      }
+    } catch {
+      // never let a snapshot hiccup break a normal save
+    }
     return json({ ok: true, updatedAt: state.updatedAt ?? null });
   } catch (e) {
     return json({ error: e.message }, 502);

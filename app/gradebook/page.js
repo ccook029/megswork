@@ -6,7 +6,7 @@ import {
   loadState, saveState, rawSaveState, makeStudent, parseRosterRows,
   parseRosterText, sortRoster, sameStudent, insertByLastName, MAX_STUDENTS,
 } from "../../lib/data";
-import { getSyncCode, setSyncCode, pushRemote, syncLoad } from "../../lib/sync";
+import { getSyncCode, setSyncCode, pushRemote, syncLoad, listBackups, fetchBackup } from "../../lib/sync";
 import {
   GT_GROUPS, GT_PP_IDS, FJ_WEEKS, FC_COLS,
   isValidLevel, levelToPct, effPct, parsePct, calcStudent, fmtPct, pctToLevel,
@@ -347,6 +347,10 @@ export default function Gradebook() {
       {showSync && (
         <SyncModal
           sync={sync}
+          onRestore={(restored) => {
+            setShowSync(false);
+            setState(restored); // a real edit: stamps updatedAt and syncs out
+          }}
           onClose={() => setShowSync(false)}
           onSave={async (code) => {
             setSyncCode(code);
@@ -829,9 +833,35 @@ function StudentView({ cls, results, setCell, idx, setIdx }) {
 
 // ---------- Sync settings ----------
 
-function SyncModal({ sync, onClose, onSave }) {
+function SyncModal({ sync, onClose, onSave, onRestore }) {
   const [code, setCode] = useState(getSyncCode());
+  const [backups, setBackups] = useState(null);
+  const [busyBk, setBusyBk] = useState("");
   const on = !!getSyncCode();
+
+  useEffect(() => {
+    if (!on) return;
+    listBackups(getSyncCode())
+      .then(setBackups)
+      .catch(() => setBackups([]));
+  }, [on]);
+
+  const restore = async (date) => {
+    if (!confirm(
+      `Restore the gradebook from the start of ${date}?\n\nThis replaces the current grades on ALL synced devices with that day's copy. Anything entered since then will be lost.`
+    )) return;
+    setBusyBk(date);
+    try {
+      const st = await fetchBackup(getSyncCode(), date);
+      if (!st) throw new Error("That backup is empty.");
+      onRestore(st);
+    } catch (e) {
+      alert(`Sorry, that backup couldn't be restored (${e.message}).`);
+    } finally {
+      setBusyBk("");
+    }
+  };
+
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
@@ -854,6 +884,30 @@ function SyncModal({ sync, onClose, onSave }) {
         </div>
         {sync.status === "error" && (
           <p style={{ color: "var(--red)", fontSize: 13 }}>{sync.message}</p>
+        )}
+        {on && (
+          <div className="field">
+            <label>Daily backups (kept 30 days)</label>
+            {backups === null ? (
+              <p className="hint">Loading…</p>
+            ) : backups.length === 0 ? (
+              <p className="hint">
+                No backups yet — one is saved automatically each day the
+                gradebook syncs.
+              </p>
+            ) : (
+              <div className="preview-list">
+                {backups.map((d) => (
+                  <div key={d} style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                    <span style={{ flex: 1 }}>{d}</span>
+                    <button className="btn small" disabled={!!busyBk} onClick={() => restore(d)}>
+                      {busyBk === d ? "…" : "Restore"}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         )}
         <div className="modal-actions">
           {on && (

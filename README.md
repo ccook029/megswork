@@ -29,7 +29,10 @@ Upstash Redis, keyed by a hash of that code.
 Storage tab → Create Database → "Upstash for Redis" (free plan) →
 connect it to this project (this injects the KV env vars) → redeploy.
 Then in the app, click ☁ Sync, pick a code, and enter the same code on
-each device. Use **Export CSV** now and then as a backup regardless.
+each device. With sync on, a **daily backup** of the gradebook is kept
+automatically for 30 days — restore any day's copy from the ☁ Sync
+dialog. Each device also keeps 7 days of local snapshots, and removed
+students stay restorable (with their marks) via ↩ Restore.
 
 ## Run locally
 
